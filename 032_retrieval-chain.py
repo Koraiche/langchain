@@ -1,0 +1,67 @@
+from dotenv import load_dotenv
+import torch
+load_dotenv()
+from langchain_community.llms import HuggingFacePipeline
+from langchain_core.prompts import ChatPromptTemplate
+from langchain.chains.combine_documents import create_stuff_documents_chain
+from langchain_community.document_loaders import WebBaseLoader
+from langchain.text_splitter import RecursiveCharacterTextSplitter
+from langchain_huggingface import HuggingFaceEmbeddings
+from langchain_community.vectorstores.faiss import FAISS
+from langchain.chains import create_retrieval_chain
+device = "cuda" if torch.cuda.is_available() else "cpu"
+print(f"Using device: {device}")
+
+def get_docs_from_web(url):
+    loader = WebBaseLoader(url)
+    docs = loader.load()
+    splitter = RecursiveCharacterTextSplitter(chunk_size=1024, chunk_overlap=20)
+    split_docs = splitter.split_documents(docs)
+    #print(len(split_docs))
+    return split_docs
+
+def create_vector(docs):
+    embedding = HuggingFaceEmbeddings()
+    vector_store = FAISS.from_documents(docs, embedding)
+    return vector_store
+
+def create_chain(vector_store):
+    #Instanciate model
+    # Load a free local model
+    llm = HuggingFacePipeline.from_model_id(
+        model_id="distilgpt2",
+        task="text-generation",
+        model_kwargs={"max_length": 50, "temperature": 0.4}
+    )
+    # Prompt Template
+    prompt = ChatPromptTemplate.from_template("""
+            Answer the user's question: 
+            Context: {context}
+            Question: {input}
+            """)
+
+    # Create an LLM chain
+    # chain = prompt | llm
+    chain = create_stuff_documents_chain(
+        llm=llm,
+        prompt=prompt
+    )
+
+    retriever = vector_store.as_retriever(search_kwargs={"k":2})
+    retrieval_chain = create_retrieval_chain(retriever, chain)
+    return retrieval_chain
+
+# use document loader
+docs = get_docs_from_web("https://python.langchain.com/docs/concepts/lcel/")
+#print(docs)
+vector_store = create_vector(docs)
+
+
+chain = create_chain(vector_store=vector_store)
+
+
+# Use the model
+response = chain.invoke({
+    "input": "What is LCEL?"
+}) 
+print(response["answer"])
